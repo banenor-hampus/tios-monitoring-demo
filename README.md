@@ -65,6 +65,10 @@ dotnet run --project src/TiosMonitoringDemo.Api
 ### 4. Generate Load (Optional)
 
 ```powershell
+# Simple load test (recommended)
+.\scripts\simple-load-test.ps1 -Duration 300 -RequestsPerSecond 5
+
+# Advanced load test with concurrency (may have compatibility issues)
 .\scripts\load-test.ps1 -Duration 300 -MaxConcurrent 10
 ```
 

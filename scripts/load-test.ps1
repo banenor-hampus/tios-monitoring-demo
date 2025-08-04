@@ -2,7 +2,7 @@
 # This script generates realistic traffic to demonstrate monitoring capabilities
 
 param(
-    [string]$BaseUrl = "http://localhost:5000",
+    [string]$BaseUrl = "http://localhost:5242",
     [int]$Duration = 300,  # 5 minutes
     [int]$MaxConcurrent = 10
 )
@@ -51,8 +51,9 @@ $postEndpoints = @(
 
 $startTime = Get-Date
 $endTime = $startTime.AddSeconds($Duration)
-$jobs = @()
 $requestCount = 0
+$successCount = 0
+$errorCount = 0
 
 function Invoke-LoadTestRequest {
     param($Endpoint, $BaseUrl)
@@ -67,12 +68,11 @@ function Invoke-LoadTestRequest {
             $response = Invoke-RestMethod -Uri $url -Method POST -Body $Endpoint.Body -Headers $headers -TimeoutSec 30
         }
         
-        Write-Host "✓ $($Endpoint.Method) $($Endpoint.Path) - Success" -ForegroundColor Green
-        return $true
+        return @{ Success = $true; Method = $Endpoint.Method; Path = $Endpoint.Path; StatusCode = 200 }
     }
     catch {
-        Write-Host "✗ $($Endpoint.Method) $($Endpoint.Path) - Error: $($_.Exception.Message)" -ForegroundColor Red
-        return $false
+        $statusCode = if ($_.Exception.Response) { $_.Exception.Response.StatusCode } else { "Unknown" }
+        return @{ Success = $false; Method = $Endpoint.Method; Path = $Endpoint.Path; Error = $_.Exception.Message; StatusCode = $statusCode }
     }
 }
 
@@ -95,12 +95,36 @@ function Get-WeightedRandomEndpoint {
 
 Write-Host "Load test running..." -ForegroundColor Yellow
 
+# Track active jobs
+$activeJobs = @{}
+$jobId = 0
+
 while ((Get-Date) -lt $endTime) {
     # Clean up completed jobs
-    $jobs = $jobs | Where-Object { $_.State -eq "Running" }
+    $completedJobIds = @()
+    foreach ($id in $activeJobs.Keys) {
+        $job = $activeJobs[$id]
+        if ($job.State -eq "Completed" -or $job.State -eq "Failed") {
+            $result = Receive-Job -Job $job -ErrorAction SilentlyContinue
+            if ($result -and $result.Success) {
+                Write-Host "✓ $($result.Method) $($result.Path) - Success" -ForegroundColor Green
+                $successCount++
+            } else {
+                Write-Host "✗ $($result.Method) $($result.Path) - Error: $($result.Error)" -ForegroundColor Red
+                $errorCount++
+            }
+            Remove-Job -Job $job -ErrorAction SilentlyContinue
+            $completedJobIds += $id
+        }
+    }
+    
+    # Remove completed jobs from tracking
+    foreach ($id in $completedJobIds) {
+        $activeJobs.Remove($id)
+    }
     
     # Start new requests if under the concurrent limit
-    while ($jobs.Count -lt $MaxConcurrent -and (Get-Date) -lt $endTime) {
+    while ($activeJobs.Count -lt $MaxConcurrent -and (Get-Date) -lt $endTime) {
         # Randomly choose between GET and POST endpoints (80% GET, 20% POST)
         $usePost = (Get-Random -Minimum 1 -Maximum 101) -le 20
         
@@ -113,7 +137,6 @@ while ((Get-Date) -lt $endTime) {
         $job = Start-Job -ScriptBlock {
             param($Endpoint, $BaseUrl)
             
-            # Import the function into the job scope
             function Invoke-LoadTestRequest {
                 param($Endpoint, $BaseUrl)
                 
@@ -127,57 +150,51 @@ while ((Get-Date) -lt $endTime) {
                         $response = Invoke-RestMethod -Uri $url -Method POST -Body $Endpoint.Body -Headers $headers -TimeoutSec 30
                     }
                     
-                    return @{ Success = $true; Method = $Endpoint.Method; Path = $Endpoint.Path }
+                    return @{ Success = $true; Method = $Endpoint.Method; Path = $Endpoint.Path; StatusCode = 200 }
                 }
                 catch {
-                    return @{ Success = $false; Method = $Endpoint.Method; Path = $Endpoint.Path; Error = $_.Exception.Message }
+                    $statusCode = if ($_.Exception.Response) { $_.Exception.Response.StatusCode } else { "Unknown" }
+                    return @{ Success = $false; Method = $Endpoint.Method; Path = $Endpoint.Path; Error = $_.Exception.Message; StatusCode = $statusCode }
                 }
             }
             
             Invoke-LoadTestRequest -Endpoint $Endpoint -BaseUrl $BaseUrl
         } -ArgumentList $endpoint, $BaseUrl
         
-        $jobs += $job
+        $activeJobs[$jobId] = $job
+        $jobId++
         $requestCount++
         
         # Small delay between requests
         Start-Sleep -Milliseconds (Get-Random -Minimum 100 -Maximum 500)
     }
     
-    # Check for completed jobs and display results
-    $completedJobs = $jobs | Where-Object { $_.State -eq "Completed" }
-    foreach ($job in $completedJobs) {
-        $result = Receive-Job -Job $job
-        if ($result.Success) {
-            Write-Host "✓ $($result.Method) $($result.Path) - Success" -ForegroundColor Green
-        } else {
-            Write-Host "✗ $($result.Method) $($result.Path) - Error: $($result.Error)" -ForegroundColor Red
-        }
-        Remove-Job -Job $job
-    }
-    
-    $jobs = $jobs | Where-Object { $_.State -eq "Running" }
-    
     Start-Sleep -Milliseconds 100
 }
 
 # Wait for remaining jobs to complete
 Write-Host "Waiting for remaining requests to complete..." -ForegroundColor Yellow
-$jobs | Wait-Job | Out-Null
 
-# Process final results
-foreach ($job in $jobs) {
-    $result = Receive-Job -Job $job
-    if ($result.Success) {
+foreach ($id in $activeJobs.Keys) {
+    $job = $activeJobs[$id]
+    $job | Wait-Job -Timeout 30 | Out-Null
+    
+    $result = Receive-Job -Job $job -ErrorAction SilentlyContinue
+    if ($result -and $result.Success) {
         Write-Host "✓ $($result.Method) $($result.Path) - Success" -ForegroundColor Green
+        $successCount++
     } else {
         Write-Host "✗ $($result.Method) $($result.Path) - Error: $($result.Error)" -ForegroundColor Red
+        $errorCount++
     }
-    Remove-Job -Job $job
+    Remove-Job -Job $job -ErrorAction SilentlyContinue
 }
 
 $actualDuration = (Get-Date) - $startTime
-Write-Host "Load test completed!" -ForegroundColor Green
+Write-Host "`nLoad test completed!" -ForegroundColor Green
 Write-Host "Total requests: $requestCount" -ForegroundColor Cyan
-Write-Host "Duration: $($actualDuration.TotalSeconds) seconds" -ForegroundColor Cyan
+Write-Host "Successful requests: $successCount" -ForegroundColor Green
+Write-Host "Failed requests: $errorCount" -ForegroundColor Red
+Write-Host "Success rate: $([math]::Round(($successCount / $requestCount) * 100, 2))%" -ForegroundColor Cyan
+Write-Host "Duration: $([math]::Round($actualDuration.TotalSeconds, 2)) seconds" -ForegroundColor Cyan
 Write-Host "Average RPS: $([math]::Round($requestCount / $actualDuration.TotalSeconds, 2))" -ForegroundColor Cyan

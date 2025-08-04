@@ -78,8 +78,8 @@ Write-Host "  • POST http://localhost:5000/api/UserSimulation/register" -Foreg
 
 if ($LoadTest) {
     Write-Host "`n🔥 Starting load test for $LoadTestDuration seconds..." -ForegroundColor Yellow
-    & "$PSScriptRoot\load-test.ps1" -Duration $LoadTestDuration -BaseUrl "http://localhost:5000"
+    & "$PSScriptRoot\simple-load-test.ps1" -Duration $LoadTestDuration -BaseUrl "http://localhost:5000"
 }
 
-Write-Host "`n💡 Tip: Run '.\scripts\load-test.ps1' to generate traffic for monitoring" -ForegroundColor Yellow
+Write-Host "`n💡 Tip: Run '.\scripts\simple-load-test.ps1' to generate traffic for monitoring" -ForegroundColor Yellow
 Write-Host "📚 See README.md for more information" -ForegroundColor Yellow
