@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  # - "first_rules.yml"
+  # - "second_rules.yml"
+
+scrape_configs:
+  # .NET Application metrics
+  - job_name: "tios-monitoring-api"
+    static_configs:
+      - targets: ["tios-monitoring-api:8080"]
+    metrics_path: "/metrics"
+    scrape_interval: 5s
+
+  # OpenTelemetry metrics from the application
+  - job_name: "tios-monitoring-api-otel"
+    static_configs:
+      - targets: ["tios-monitoring-api:8080"]
+    metrics_path: "/metrics"
+    scrape_interval: 5s
+
+  # Prometheus itself
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Node Exporter for system metrics
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # cAdvisor for container metrics
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # Jaeger metrics
+  - job_name: "jaeger"
+    static_configs:
+      - targets: ["jaeger:14269"]
+    metrics_path: "/metrics"
